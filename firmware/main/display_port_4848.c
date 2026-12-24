@@ -18,7 +18,12 @@ atomic_bool pt_rgb_copy_active;
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
+#ifndef PT_4848_BUFFER_LINES
+#define PT_4848_BUFFER_LINES 16
+#endif
 enum { CS = 39, CLK = 48, DATA = 47, BL = 38, SIDE = 480 };
+_Static_assert(PT_4848_BUFFER_LINES > 0 && SIDE % (2 * PT_4848_BUFFER_LINES) == 0,
+               "Each frame must contain whole DMA buffer pairs");
 static i2c_master_bus_handle_t bus;
 static esp_lcd_panel_handle_t panel;
 static uint8_t level = 255;
@@ -132,11 +137,11 @@ static void start_rgb(void *ready) {
         .data_gpio_nums = {4,5,6,7,15, 8,20,3,46,9,10, 11,12,13,14,0},
 #endif
         /* Stage scanout through two internal DMA buffers while rendering
-         * and inference compete for PSRAM. Sixteen lines divide the frame evenly. */
+         * and inference compete for PSRAM. */
 #ifdef PT_4848_FLIP
         .num_fbs = 2,
 #endif
-        .bounce_buffer_size_px = SIDE * 16,
+        .bounce_buffer_size_px = SIDE * PT_4848_BUFFER_LINES,
         .flags.fb_in_psram = true, .dma_burst_size = 64
     };
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
