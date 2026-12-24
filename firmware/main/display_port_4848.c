@@ -1,6 +1,8 @@
 /* Guition ESP32-4848S040. Pinout and ST7701 type 1 register values from
  * Guition's 4.0_LvglWidgets example and its Arduino_GFX panel header. */
 #include "display_port.h"
+#include <string.h>
+#include <stdatomic.h>
 #include "i2c_guard.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -17,6 +19,21 @@ static i2c_master_bus_handle_t bus;
 static esp_lcd_panel_handle_t panel;
 static uint8_t level = 255;
 static bool awake;
+
+#ifdef PT_4848_FLIP
+static void *frames[2];
+static unsigned back = 1;
+static atomic_uint completed;
+static unsigned submitted;
+static bool pending;
+
+static bool frame_complete(esp_lcd_panel_handle_t lcd,
+                           const esp_lcd_rgb_panel_event_data_t *event, void *ctx) {
+    (void)lcd; (void)event; (void)ctx;
+    atomic_fetch_add(&completed, 1);
+    return false;
+}
+#endif
 
 i2c_master_bus_handle_t board_i2c_bus(void) { return bus; }
 bool board_is_v2(void) { return false; }
@@ -112,10 +129,18 @@ static void start_rgb(void *ready) {
 #endif
         /* Stage scanout through two internal DMA buffers while rendering
          * and inference compete for PSRAM. Sixteen lines divide the frame evenly. */
+#ifdef PT_4848_FLIP
+        .num_fbs = 2,
+#endif
         .bounce_buffer_size_px = SIDE * 16,
         .flags.fb_in_psram = true, .dma_burst_size = 64
     };
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
+#ifdef PT_4848_FLIP
+    ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(panel, 2, &frames[0], &frames[1]));
+    const esp_lcd_rgb_panel_event_callbacks_t callbacks = { .on_frame_buf_complete = frame_complete };
+    ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, NULL));
+#endif
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
     xSemaphoreGive((SemaphoreHandle_t)ready);
@@ -149,7 +174,24 @@ bool display_port_init(void) {
 }
 
 void display_port_flush(const uint16_t *fb) {
-    if (awake) esp_lcd_panel_draw_bitmap(panel, 0, 0, SIDE, SIDE, fb);
+    if (!awake) return;
+#ifdef PT_4848_FLIP
+    /* IDF 5.4 latches the next source before calling frame_complete.
+     * One callback may already be in flight on CPU1 at submission.
+     * Keep the old source untouched through a second boundary. */
+    TickType_t start = xTaskGetTickCount();
+    while (pending && atomic_load(&completed) - submitted < 2u) {
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(120)) return;
+        vTaskDelay(1);
+    }
+    memcpy(frames[back], fb, SIDE * SIDE * sizeof(*fb));
+    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, SIDE, SIDE, frames[back]));
+    submitted = atomic_load(&completed);
+    pending = true;
+    back ^= 1;
+#else
+    esp_lcd_panel_draw_bitmap(panel, 0, 0, SIDE, SIDE, fb);
+#endif
 }
 void display_port_sleep(void) { awake = false; dim(); }
 void display_port_wake(void) { awake = true; dim(); }
