@@ -35,6 +35,10 @@ void brightness_restore(void) { s_pct = s_saved; s_applied = -1; }   /* a previe
 void brightness_cycle(void) { brightness_set_level(s_pct == 100 ? 60 : s_pct == 60 ? 30 : 100); }
 void brightness_apply(bool night) {
     int target = s_pct * 255 / 100;
+#ifdef CONFIG_POCKET_TANK_4848
+    if (night) target = 0;  /* LCD backlight off, keep the user level for wake. */
+#else
     if (night) target = target * 6 / 10;
+#endif
     if (target != s_applied) { display_port_set_brightness((uint8_t)target); s_applied = target; }
 }

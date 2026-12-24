@@ -2537,7 +2537,9 @@ static void tank_task(void *arg) {
                       touch_port_show_shop(false); setup_begin_place(&tank, item);
                       ESP_LOGI(TAG, "shop: placement page up for the %s", SD_ITEMS[item].name); } }
               else ESP_LOGI(TAG, "shop: %s refused (balance %d, price %d)", SD_ITEMS[item].name, (int)tank.sd_balance, progression_next_price(&tank, item)); } }
+#ifndef TANK_4848
         brightness_apply(tank.night);
+#endif
         { static int64_t last_bat; if (now - last_bat > 5LL * 60 * 1000000) {   /* battery log: awake sample every 5 min */
             batlog_add(battery_pct(), battery_port_vbat_mv(), display_port_brightness(), false, last_bat ? "" : "boot"); last_bat = now; } }
         int64_t pf_tick = esp_timer_get_time(); polls_us += pf_tick - now;
@@ -2552,6 +2554,10 @@ static void tank_task(void *arg) {
         else {
         ob_wait();                                        /* (the octopus's picture from core 1, done before anything of it moves) */
         tank_tick(&tank, dt, llm_ok ? advisor_llm_esp : advisor_rules);
+#ifdef TANK_4848
+        /* Keep menus visible over a dark tank and apply the current tick. */
+        brightness_apply(tank.night && !tank.ui_cover);
+#endif
         progression_tick(&tank, dt);
         }
         battery_frame(now);
