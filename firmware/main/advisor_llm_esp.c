@@ -72,6 +72,10 @@ static void worker(void *arg) {
 }
 
 bool advisor_llm_esp_init(const uint8_t *model_bin, size_t model_len, const uint8_t *tok_bin, size_t tok_len) {
+#ifdef TANK_4848
+    /* Keep warnings and errors, skip the two UART reports per inference. */
+    esp_log_level_set(TAG, ESP_LOG_WARN);
+#endif
     q4_fast_alloc = sram_alloc;
     if (!advisor_core_init(model_bin, model_len, tok_bin, tok_len, psram_alloc,
                            (uint32_t)esp_timer_get_time() | 1u)) {

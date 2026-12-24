@@ -1,0 +1,2 @@
+# Test only, layered after sdkconfig.4848. Keep automatic missed-EOF recovery.
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=n

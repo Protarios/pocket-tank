@@ -3,6 +3,9 @@
  * the keeper trims. Everything is drawn
  * into a bare RGB565 buffer; night dims the palette. */
 #include "render.h"
+#ifdef TANK_4848
+#include "night4848.h"
+#endif
 #ifdef TANK_P4                                    /* THE BIG SCREENS' PAGES (render_big.c, included at this file's end): the keeper page's own
                                                      public names are that file's there; the small page keeps them as <name>_small */
 void render_milestones_small(const tank_t *t, uint16_t *fb, int stride);
@@ -17043,7 +17046,12 @@ void render_settings(const tank_t *t, uint16_t *fb, int stride, int bright_pct, 
     {
         int ch = tank_light_choice(t), y = SET_SEG_Y(SET_ROW3_Y);
         int bx = SET_SEG_X + SET_ARW_W + 4, bw = SET_SPAN_W - 2 * (SET_ARW_W + 4);
+#ifdef TANK_4848
+        static const char *const labels[NIGHT_COUNT] = {"LIGHTS OUT", "LIGHTS DIM", "DEEP SLEEP"};
+        draw_text(&c, SET_LABEL_X, SET_ROW3_Y, 2, MSP_TEAL, labels[night4848]);
+#else
         draw_text(&c, SET_LABEL_X, SET_ROW3_Y, 2, MSP_TEAL, "LIGHTS OUT");
+#endif
         set_arrow(&c, SET_SEG_X, y, false, ch > 0);
         button(&c, bx, y, bw, SET_SEG_H, MSP_TEAL, MSP_TEAL, "", 2);
         draw_text(&c, bx + (bw - text_w(SET_LIGHT[ch], 2)) / 2, y + (SET_SEG_H - 14) / 2, 2, MSP_INK, SET_LIGHT[ch]);
@@ -17093,7 +17101,10 @@ static int set_segment(float x, int n) {
  * VOLUME the percent its step nearest x (0 = OFF), FEED 1 = ON; the tiles (ROTATE, SCREEN, GFX) carry none (each
  * a step: render_settings_touch takes it); the LIGHTS OUT row's own hits are LIGHT_PREV / LIGHT_NEXT (its
  * left and right halves). The foot and the tiles: where render_settings_box draws them (the bands: render.h). */
-enum { SET_HIT_LIGHT_PREV = 100, SET_HIT_LIGHT_NEXT };
+enum { SET_HIT_LIGHT_PREV = 100, SET_HIT_LIGHT_NEXT, SET_HIT_NIGHT_LABEL };
+#ifdef TANK_4848
+static double night_label_at = -1;
+#endif
 int render_settings_tap(float x, float y, int *value) {
     x -= PAGE_X; y -= PAGE_Y;                    /* the page's own coordinates */
     *value = 0;
@@ -17108,6 +17119,10 @@ int render_settings_tap(float x, float y, int *value) {
     }
     /* the row bands: from a little above each segment down to the next row
        (fingers report low); the tile row's stops at the foot's band */
+#ifdef TANK_4848
+    if (x >= SET_LABEL_X - 12 && x < SET_SEG_X - 10 &&
+        y >= SET_ROW3_Y - 14 && y < SET_ROW3_Y + 32) return SET_HIT_NIGHT_LABEL;
+#endif
     int seg = set_segment(x, 3), two = set_segment(x, 2);
     if (y >= SET_SEG_Y(SET_ROW1_Y) - 12 && y < SET_SEG_Y(SET_ROW2_Y) - 12) { if (seg < 0) return SET_TAP_NONE; *value = set_bright_at(x); return SET_TAP_BRIGHT; }
     if (y >= SET_SEG_Y(SET_ROW2_Y) - 12 && y < SET_SEG_Y(SET_ROW3_Y) - 12) { if (seg < 0) return SET_TAP_NONE; *value = set_volume_at(x); return SET_TAP_VOLUME; }
@@ -17151,7 +17166,12 @@ static bool s_set_down; static float s_set_px, s_set_py; static int s_set_hit, s
    one finds a control on a page just turned over sooner. */
 #define SET_TURN_WAIT_S (2 * TAP_W_S)
 static double s_set_turn_at; static bool s_set_turn_on;
-void render_settings_cancel(void) { s_set_down = false; s_set_hit = SET_TAP_NONE; }
+void render_settings_cancel(void) {
+#ifdef TANK_4848
+    night_label_at = -1;
+#endif
+    s_set_down = false; s_set_hit = SET_TAP_NONE;
+}
 /* BACK FROM UPDATES (render.h): the one guard. The footprint is the UPDATES page's BACK's reach - the GRAPHICS page's BACK is
    the same box and its hit test is at hand here. A clock gone back (another tank) spends nothing */
 static double s_set_updback_at; static bool s_set_updback_on;
@@ -17213,6 +17233,15 @@ int render_settings_touch(tank_t *t, float x, float y, bool down, int *value) {
         int v = 0, h = render_settings_tap(x, y, &v);
         float dx = x - s_set_px, dy = y - s_set_py;
         if (h == s_set_hit && dx * dx + dy * dy < 24 * 24) {
+#ifdef TANK_4848
+            if (h == SET_HIT_NIGHT_LABEL) {
+                double elapsed = t->clock - night_label_at;
+                if (night_label_at >= 0 && elapsed >= 0 && elapsed <= 0.5) {
+                    night_label_at = -1;
+                    night4848_next();
+                } else night_label_at = t->clock;
+            } else night_label_at = -1;
+#endif
             if (h == SET_HIT_LIGHT_PREV || h == SET_HIT_LIGHT_NEXT) {   /* one choice along; either way the light comes on */
                 int was = tank_light_choice(t), now = was + (h == SET_HIT_LIGHT_NEXT ? 1 : -1);
                 if (now >= 0 && now <= LIGHT_IDLE_N) {

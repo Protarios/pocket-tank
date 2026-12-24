@@ -58,6 +58,8 @@ Wi-Fi. Everything a keeper can do is in the
 
 ## The boards
 
+Community build in this fork: [ESP32-4848S040, 4-inch RGB LCD (German instructions)](docs/ESP32-4848S040.md).
+
 Four Waveshare boards, all ESP32-S3 with 8 MB PSRAM, an AMOLED, touch, a
 motion sensor and a battery. Same fish, same shop, same saves on all four.
 
