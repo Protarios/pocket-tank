@@ -20,7 +20,7 @@
 /* Optional 4848 diagnostic. Only the single inference worker calls these
  * kernels. Pause at row boundaries, never inside a PIE dot product. */
 #ifndef PT_4848_PACE
-#define PT_4848_PACE 0
+#define PT_4848_PACE 1
 #endif
 #if defined(CONFIG_POCKET_TANK_4848) && PT_4848_PACE
 #include "esp_timer.h"
