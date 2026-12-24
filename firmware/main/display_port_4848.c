@@ -107,7 +107,7 @@ bool display_port_init(void) {
     configure_panel();
     const esp_lcd_rgb_panel_config_t cfg = {
         .clk_src = LCD_CLK_SRC_DEFAULT, .data_width = 16, .bits_per_pixel = 16,
-        .timings = { .pclk_hz = 12000000, .h_res = SIDE, .v_res = SIDE,
+        .timings = { .pclk_hz = 10000000, .h_res = SIDE, .v_res = SIDE,
             .hsync_front_porch = 10, .hsync_pulse_width = 8, .hsync_back_porch = 50,
             .vsync_front_porch = 10, .vsync_pulse_width = 8, .vsync_back_porch = 20,
             .flags.pclk_active_neg = 0 },
@@ -120,6 +120,9 @@ bool display_port_init(void) {
 #else
         .data_gpio_nums = {4,5,6,7,15, 8,20,3,46,9,10, 11,12,13,14,0},
 #endif
+        /* Stage scanout through two internal DMA buffers while rendering
+         * and inference compete for PSRAM. Ten lines divide the frame evenly. */
+        .bounce_buffer_size_px = SIDE * 10,
         .flags.fb_in_psram = true, .dma_burst_size = 64
     };
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
