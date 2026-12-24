@@ -121,8 +121,8 @@ bool display_port_init(void) {
         .data_gpio_nums = {4,5,6,7,15, 8,20,3,46,9,10, 11,12,13,14,0},
 #endif
         /* Stage scanout through two internal DMA buffers while rendering
-         * and inference compete for PSRAM. Ten lines divide the frame evenly. */
-        .bounce_buffer_size_px = SIDE * 10,
+         * and inference compete for PSRAM. Sixteen lines divide the frame evenly. */
+        .bounce_buffer_size_px = SIDE * 16,
         .flags.fb_in_psram = true, .dma_burst_size = 64
     };
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
