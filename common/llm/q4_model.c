@@ -26,9 +26,18 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "../rgb4848.h"
 static inline void pace_rgb(int row) {
     static int64_t resume_us;
     if ((row & 7) != 0) return;
+#if defined(PT_4848_COPY_PAUSE) && defined(PT_4848_FLIP)
+    /* Bound the pause even if copies are submitted back to back. */
+    if (atomic_load(&pt_rgb_copy_active)) {
+        for (int i = 0; i < 16 && atomic_load(&pt_rgb_copy_active); ++i) vTaskDelay(1);
+        resume_us = esp_timer_get_time();
+        return;
+    }
+#endif
     if (esp_timer_get_time() - resume_us >= 1500) {
         vTaskDelay(1);
         resume_us = esp_timer_get_time();

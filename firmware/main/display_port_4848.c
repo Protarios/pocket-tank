@@ -1,6 +1,10 @@
 /* Guition ESP32-4848S040. Pinout and ST7701 type 1 register values from
  * Guition's 4.0_LvglWidgets example and its Arduino_GFX panel header. */
 #include "display_port.h"
+#include "../../common/rgb4848.h"
+#if defined(PT_4848_COPY_PAUSE) && defined(PT_4848_FLIP)
+atomic_bool pt_rgb_copy_active;
+#endif
 #include <string.h>
 #include <stdatomic.h>
 #include "i2c_guard.h"
@@ -184,7 +188,13 @@ void display_port_flush(const uint16_t *fb) {
         if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(120)) return;
         vTaskDelay(1);
     }
+#ifdef PT_4848_COPY_PAUSE
+    atomic_store(&pt_rgb_copy_active, true);
+#endif
     memcpy(frames[back], fb, SIDE * SIDE * sizeof(*fb));
+#ifdef PT_4848_COPY_PAUSE
+    atomic_store(&pt_rgb_copy_active, false);
+#endif
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, SIDE, SIDE, frames[back]));
     submitted = atomic_load(&completed);
     pending = true;
