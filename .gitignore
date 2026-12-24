@@ -40,3 +40,5 @@ sim/build-square/
 sim/fishsim-square
 sim/build-arm*/
 firmware/build-4848/
+sim/fishsim-swap
+firmware/keys
