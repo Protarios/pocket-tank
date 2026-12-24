@@ -24,6 +24,9 @@
 #include "tank.h"
 #include "advisor.h"
 #include "render.h"
+#ifdef TANK_4848
+#include "night4848.h"
+#endif
 #include "gl_upagain.h"
 #include "psram_plan.h"
 #include "display_port.h"
@@ -910,6 +913,12 @@ static void deep_sleep_now(int wake_after_s) {
     } else {
         ESP_LOGI(TAG, "deep sleep (BOOT wakes%s)", wake_after_s > 0 ? ", or the timer" : "");
 #if SOC_PM_SUPPORT_EXT0_WAKEUP
+#ifdef TANK_4848
+        /* Release the RGB data output before arming BOOT as an RTC input. */
+        gpio_reset_pin(BTN_SLEEP);
+        rtc_gpio_init(BTN_SLEEP);
+        rtc_gpio_set_direction(BTN_SLEEP, RTC_GPIO_MODE_INPUT_ONLY);
+#endif
         rtc_gpio_pullup_en(BTN_SLEEP); rtc_gpio_pulldown_dis(BTN_SLEEP);
         esp_sleep_enable_ext0_wakeup(BTN_SLEEP, 0);
 #else                                        /* the P4: no EXT0 (and never reached - its night keeps the tank running, above) */
@@ -930,6 +939,13 @@ void device_sleep(int wake_after_s) { enter_sleep_for(wake_after_s); }   /* dire
 
 /* the PWR key held 1.5 s: save and cut NOW, no grace (the same power-off the
  * grace ends in). No PMIC: deep sleep. */
+#ifdef TANK_4848
+enum night_mode_4848 night4848;
+void night4848_next(void) {
+    night4848 = (night4848 + 1) % NIGHT_COUNT;
+    nvs_u8_put("night4848", night4848);
+}
+#endif
 static void enter_poweroff(void) {
     if (render_reset_erase_armed()) {           /* ERASE EVERYTHING is on the glass (ERASING) and begins within a frame or two: a power-off
                                                    would take its page down and drop it - the key does nothing just now */
@@ -2556,6 +2572,18 @@ static void tank_task(void *arg) {
         tank_tick(&tank, dt, llm_ok ? advisor_llm_esp : advisor_rules);
 #ifdef TANK_4848
         /* Keep menus visible over a dark tank and apply the current tick. */
+        static bool night_armed;
+        if (!tank.night && !tank.ui_cover) night_armed = true;
+        if (night4848 == NIGHT_DEEP && night_armed && tank.night &&
+            !tank.ui_cover && !tank.light_override && !link_dev_busy() &&
+            !render_reset_erase_armed()) {
+            night_armed = false;
+            /* Save a lit tank so a reset cannot replay the sleep request. */
+            tank.light_manual_off = false;
+            tank_handled(&tank);
+            tank.night = false;
+            enter_poweroff();
+        }
         brightness_apply(tank.night && !tank.ui_cover);
 #endif
         progression_tick(&tank, dt);
@@ -3195,6 +3223,9 @@ void app_main(void) {
     blackbox_boot_begin();                   /* THE BLACK BOX (0.4.3): the reset reason and the run before's breadcrumb, before anything else runs */
     gpio_config_t btn = { .pin_bit_mask = 1ULL << BTN_SLEEP, .mode = GPIO_MODE_INPUT,
                           .pull_up_en = GPIO_PULLUP_ENABLE };
+#ifdef TANK_4848
+    rtc_gpio_deinit(BTN_SLEEP);
+#endif
     gpio_config(&btn);
 #if defined(TANK_P4) && !defined(TANK_TAB5_HW) && defined(TANK_POWER_BENCH)
     p4slp_boot_note();                       /* (0.4.4 bench) a `p4sleep`'s pins let go; the clock it came back with */
@@ -3207,6 +3238,10 @@ void app_main(void) {
     { int carried = batlog_init();       /* the battery log survives every reset but a power-on */
       if (carried) ESP_LOGI(TAG, "batlog: %d samples carried through the reset (director `batlog` reads them)", carried); }
     brightness_init();
+#ifdef TANK_4848
+    int mode4848 = nvs_u8("night4848", NIGHT_OUT);
+    night4848 = mode4848 < NIGHT_COUNT ? mode4848 : NIGHT_OUT;
+#endif
     render_set_gfx_level(nvs_u8("gfx", RENDER_GFX_HIGH));   /* GRAPHICS (0.4.2): a device setting; a device that never saved one: HIGH */
     render_set_vignette(nvs_u8("vigoff", 0) != 1);          /* the VIGNETTE (0.4.2): a device setting; no key, or anything but 1: ON */
     bat_hist_load();
