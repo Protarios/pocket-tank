@@ -16,6 +16,27 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
+
+/* Optional 4848 diagnostic. Only the single inference worker calls these
+ * kernels. Pause at row boundaries, never inside a PIE dot product. */
+#ifndef PT_4848_PACE
+#define PT_4848_PACE 0
+#endif
+#if defined(CONFIG_POCKET_TANK_4848) && PT_4848_PACE
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+static inline void pace_rgb(int row) {
+    static int64_t resume_us;
+    if ((row & 7) != 0) return;
+    if (esp_timer_get_time() - resume_us >= 1500) {
+        vTaskDelay(1);
+        resume_us = esp_timer_get_time();
+    }
+}
+#else
+#define pace_rgb(row) ((void)0)
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(POCKET_TANK_NO_PIE)
 #define Q4_PIE 1
 static inline int32_t dot_i8_64(const int8_t *w, const int8_t *x) {
@@ -641,6 +662,7 @@ static void matmul(float *xout, const qact_t *x, const q4w_t *w, int n, int d, i
     int8_t wg[64] __attribute__((aligned(16)));
 #endif
     for (int i = 0; i < d; i++) {
+        pace_rgb(i);
         float val = 0; int in = i * n;
         for (int j = 0; j <= n - gs; j += gs) {
 #if Q4_PK
@@ -742,6 +764,7 @@ static void matmul_batch(float *out, const int8_t *xq, const float *xs, int n_to
     for (int i0 = 0; i0 < d; i0 += Q4_TILE_D) {
         int td = d - i0 < Q4_TILE_D ? d - i0 : Q4_TILE_D;
         for (int ii = 0; ii < td; ii++) {
+            pace_rgb(ii);
             int in = (i0 + ii) * n;
             for (int t = 0; t < n_tok; t++) acc[t] = 0;
             for (int g = 0; g < ngroups; g++) {

@@ -10,6 +10,7 @@
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 
 enum { CS = 39, CLK = 48, DATA = 47, BL = 38, SIDE = 480 };
 static i2c_master_bus_handle_t bus;
@@ -93,18 +94,7 @@ static void dim(void) {
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
-bool display_port_init(void) {
-    const i2c_master_bus_config_t i2c = { .i2c_port = 0, .sda_io_num = 19, .scl_io_num = 45,
-        .clk_source = I2C_CLK_SRC_DEFAULT, .flags.enable_internal_pullup = true, .glitch_ignore_cnt = 7 };
-    i2c_guard_boot_clear(19, 45);
-    ESP_ERROR_CHECK(i2c_new_master_bus(&i2c, &bus));
-    const ledc_timer_config_t timer = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0,
-        .freq_hz = 5000, .duty_resolution = LEDC_TIMER_8_BIT, .clk_cfg = LEDC_AUTO_CLK };
-    const ledc_channel_config_t light = { .gpio_num = BL, .channel = LEDC_CHANNEL_0,
-        .speed_mode = LEDC_LOW_SPEED_MODE, .timer_sel = LEDC_TIMER_0 };
-    ESP_ERROR_CHECK(ledc_timer_config(&timer));
-    ESP_ERROR_CHECK(ledc_channel_config(&light));
-    configure_panel();
+static void start_rgb(void *ready) {
     const esp_lcd_rgb_panel_config_t cfg = {
         .clk_src = LCD_CLK_SRC_DEFAULT, .data_width = 16, .bits_per_pixel = 16,
         .timings = { .pclk_hz = 10000000, .h_res = SIDE, .v_res = SIDE,
@@ -128,6 +118,32 @@ bool display_port_init(void) {
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&cfg, &panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    xSemaphoreGive((SemaphoreHandle_t)ready);
+    vTaskDelete(NULL);
+}
+
+bool display_port_init(void) {
+    const i2c_master_bus_config_t i2c = { .i2c_port = 0, .sda_io_num = 19, .scl_io_num = 45,
+        .clk_source = I2C_CLK_SRC_DEFAULT, .flags.enable_internal_pullup = true, .glitch_ignore_cnt = 7 };
+    i2c_guard_boot_clear(19, 45);
+    ESP_ERROR_CHECK(i2c_new_master_bus(&i2c, &bus));
+    const ledc_timer_config_t timer = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0,
+        .freq_hz = 5000, .duty_resolution = LEDC_TIMER_8_BIT, .clk_cfg = LEDC_AUTO_CLK };
+    const ledc_channel_config_t light = { .gpio_num = BL, .channel = LEDC_CHANNEL_0,
+        .speed_mode = LEDC_LOW_SPEED_MODE, .timer_sel = LEDC_TIMER_0 };
+    ESP_ERROR_CHECK(ledc_timer_config(&timer));
+    ESP_ERROR_CHECK(ledc_channel_config(&light));
+    configure_panel();
+    /* ESP-IDF allocates the LCD and GDMA interrupts on the calling core.
+     * Make the buffer refill preempt inference on CPU1, so that worker
+     * cannot stream flash weights concurrently with the refill. */
+    SemaphoreHandle_t ready = xSemaphoreCreateBinary();
+    ESP_ERROR_CHECK(ready ? ESP_OK : ESP_ERR_NO_MEM);
+    BaseType_t ok = xTaskCreatePinnedToCore(start_rgb, "rgb-init", 4096,
+                                           ready, 6, NULL, 1);
+    ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    xSemaphoreTake(ready, portMAX_DELAY);
+    vSemaphoreDelete(ready);
     display_port_wake();
     return true;
 }
