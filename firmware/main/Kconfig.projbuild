@@ -1,4 +1,7 @@
 menu "pocket-tank"
+    config POCKET_TANK_4848
+        bool "Guition ESP32-4848S040 RGB LCD"
+        select POCKET_TANK_SQUARE
     config POCKET_TANK_DISPLAY_SH8601
         bool "Drive the Waveshare 1.8in AMOLED (SH8601 / CO5300 over QSPI)"
         default n

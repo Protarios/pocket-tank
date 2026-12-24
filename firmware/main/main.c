@@ -110,8 +110,15 @@ static int s_dt_n60, s_dt_n100;        /* ... and how many took over 60 / 100 ms
 #endif
 #define PWR_SENSE ((gpio_num_t)board_pwr_sense_pin())   /* the round board and the watch: a line that is high while the PWR key is down */
 static bool pwr_sensed(void) { return board_pwr_sense_pin() >= 0; }
+static int boot_level(void) {
+#ifdef TANK_4848
+    return 1;   /* GPIO0 is R4 throughout scanout. */
+#else
+    return gpio_get_level(BTN_SLEEP);
+#endif
+}
 static bool pwr_sense_down(void) { return pwr_sensed() && gpio_get_level(PWR_SENSE); }
-#if CONFIG_POCKET_TANK_DISPLAY_SH8601 || CONFIG_POCKET_TANK_DISPLAY_JD9365
+#if CONFIG_POCKET_TANK_DISPLAY_SH8601 || CONFIG_POCKET_TANK_DISPLAY_JD9365 || CONFIG_POCKET_TANK_4848
 extern i2c_master_bus_handle_t board_i2c_bus(void);
 #else
 static i2c_master_bus_handle_t board_i2c_bus(void) { return NULL; }
@@ -724,11 +731,11 @@ void device_clock_log(void) {               /* director `clock` */
    watch found dark). Past KEY_UP_WAIT_US it says which key and goes on; false = one is still down */
 #define KEY_UP_WAIT_US (3000000LL)
 static bool keys_up_wait(const char *when) {
-    for (int64_t t0 = esp_timer_get_time(); !gpio_get_level(BTN_SLEEP) || pwr_sense_down(); vTaskDelay(pdMS_TO_TICKS(10))) {
+    for (int64_t t0 = esp_timer_get_time(); !boot_level() || pwr_sense_down(); vTaskDelay(pdMS_TO_TICKS(10))) {
         wdt_feed();
         if (esp_timer_get_time() - t0 < KEY_UP_WAIT_US) continue;
         ESP_LOGW(TAG, "sleep: %s - a key still down after %d s (BOOT %s, PWR %s): not waiting for it", when, (int)(KEY_UP_WAIT_US / 1000000),
-                 gpio_get_level(BTN_SLEEP) ? "up" : "DOWN", pwr_sense_down() ? "DOWN" : "up");
+                 boot_level() ? "up" : "DOWN", pwr_sense_down() ? "DOWN" : "up");
         return false;
     }
     return true;
@@ -762,11 +769,11 @@ static void enter_sleep_for(int wake_after_s) {
     imu_port_sleep();          /* quiesce BEFORE the rails cycle (latch-up guard) */
     display_port_sleep();
 #if defined(TANK_P4) && !defined(TANK_TAB5_HW)
-    const bool boot_at_entry = !gpio_get_level(BTN_SLEEP);   /* (the Waveshare screens, 0.4.4 review: BOOT down here is a press begun after the
+    const bool boot_at_entry = !boot_level();   /* (the Waveshare screens, 0.4.4 review: BOOT down here is a press begun after the
                                                                  one that asked for this sleep - "press again to wake" - not one to wait out) */
 #endif
     keys_up_wait("before the grace");
-    const bool boot_stuck = !gpio_get_level(BTN_SLEEP), pwr_stuck = pwr_sense_down();   /* (a stuck line's GPIO wake is not armed - it would
+    const bool boot_stuck = !boot_level(), pwr_stuck = pwr_sense_down();   /* (a stuck line's GPIO wake is not armed - it would
                                                    end the grace at once; the PMIC poll and the other key still wake it) */
     vTaskDelay(pdMS_TO_TICKS(30));
     while (battery_port_key_poll()) { }         /* the press that asked for this sleep is not the one that ends it */
@@ -779,11 +786,16 @@ static void enter_sleep_for(int wake_after_s) {
     bb_state_t bs;
     bb_fill(&bs, true, 0); blackbox_event(BB_EV_GRACE_IN, &bs);
     int64_t bb_last = t0;
-#ifdef TANK_P4
+#if defined(TANK_P4) || defined(TANK_4848)
     /* the home tank (2026-10-12): mains-powered, no PMIC, and its BOOT key is no sleep pad - the
        night is the glass dark with the tank running on (time never freezes), until a finger
        lands on the glass or BOOT is pressed. Polled, 30 ms: no light sleep, no grace to end. */
+#ifdef TANK_4848
+    ESP_LOGI(TAG, "sleep: touch to wake");
+    const int64_t wake_us = (int64_t)wake_after_s * 1000000;
+#else
     ESP_LOGI(TAG, "sleep: the glass is dark; a touch or BOOT wakes it");
+#endif
 #if defined(TANK_P4) && !defined(TANK_TAB5_HW)
     if (boot_at_entry) { pressed = true; ESP_LOGI(TAG, "sleep: BOOT pressed again as the glass went dark - the wake"); }
     else
@@ -792,7 +804,10 @@ static void enter_sleep_for(int wake_after_s) {
         vTaskDelay(pdMS_TO_TICKS(30));
         wdt_feed();                              /* (the tank task is watched: a dark glass is not a hung one - the 0.4.3 review) */
         float tx, ty;
-        if (touch_port_read_raw(&tx, &ty) || !gpio_get_level(BTN_SLEEP)) { pressed = true; break; }
+#ifdef TANK_4848
+        if (wake_us > 0 && esp_timer_get_time() - t0 >= wake_us) { pressed = true; break; }
+#endif
+        if (touch_port_read_raw(&tx, &ty) || !boot_level()) { pressed = true; break; }
     }
 #endif
     for (;!pressed;) {
@@ -1986,7 +2001,7 @@ static void boot_dark_or_tanks(bool short_press, int64_t up_at) {
         vTaskDelay(pdMS_TO_TICKS(10));
         wdt_feed();
         const int64_t t = esp_timer_get_time();
-        if (!gpio_get_level(BTN_SLEEP)) { if (!lo) lo = t; if (t - lo >= BOOT2_DOWN_US) break; }
+        if (!boot_level()) { if (!lo) lo = t; if (t - lo >= BOOT2_DOWN_US) break; }
         else lo = 0;
         if (!lo && t - up_at > BTN_DOUBLE_US) break;
     }
@@ -2010,7 +2025,16 @@ static void boot_dark_or_tanks(bool short_press, int64_t up_at) {
 }
 #endif
 static void sleep_button_poll(int64_t now) {
-    if (gpio_get_level(BTN_SLEEP)) {
+#ifdef TANK_4848
+    /* GPIO0 carries red data. Hold the upper left corner to open MY TANKS. */
+    static int64_t corner;
+    float x, y;
+    if (!touch_port_finger(&x, &y) || x >= 44 || y >= 44) corner = 0;
+    else if (!corner) corner = now;
+    else if (corner > 0 && now - corner >= 1200000) { touch_port_spend_press(); shelf_toggle(); corner = -1; }
+    return;
+#endif
+    if (boot_level()) {
         if (s_btn_armed && s_btn_low_since && !s_btn_used) {
             int64_t held = now - s_btn_low_since;
             if (held >= BTN_DEBOUNCE_US && held < BTN_DOUBLE_US) {

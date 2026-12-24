@@ -52,6 +52,9 @@ if(CONFIG_POCKET_TANK_WATCH)   # the watch's 410 x 502 portrait tank
 endif()
 if(CONFIG_POCKET_TANK_SQUARE)  # the square's 480 x 480 tank
     target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_SQUARE)
+    if(CONFIG_POCKET_TANK_4848)
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_4848)
+    endif()
 endif()
 if(CONFIG_POCKET_TANK_P4)      # the P4 home tank's 640 x 400 world
     target_compile_definitions(${COMPONENT_LIB} PUBLIC TANK_P4)

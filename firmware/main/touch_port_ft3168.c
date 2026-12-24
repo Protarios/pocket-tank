@@ -56,8 +56,8 @@
 #include "xt_notice.h"
 /* the big screens' own touch chips (the 10.1's GT911, the Tab5's ST712x) and their maps: on the boards only - the
    simulator's --selftest-touch-port runs this file against its stand-in chip in every world (TOUCH_PORT_HOST) */
-#if defined(TANK_P4) && !defined(TOUCH_PORT_HOST)
-#define TOUCH_P4 1
+#if (defined(TANK_P4) || defined(TANK_4848)) && !defined(TOUCH_PORT_HOST)
+#define TOUCH_GT911 1
 #endif
 #if defined(TANK_TAB5_HW) && !defined(TOUCH_PORT_HOST)
 #define TOUCH_TAB5 1
@@ -281,7 +281,14 @@ static bool ft3168_read(uint16_t *x, uint16_t *y) {
     *x = lx; *y = ly;
     return pr.down;
 }
-#ifdef TOUCH_P4
+#ifdef TOUCH_GT911
+#ifdef TANK_4848
+#define GT_LIMIT_W TANK_W
+#define GT_LIMIT_H TANK_H
+#else
+#define GT_LIMIT_W P4_PANEL_W
+#define GT_LIMIT_H P4_PANEL_H
+#endif
 /* ---- the home tank's GT911 (2026-10-12): status at 0x814E (bit 7 = a fresh
  * report, the low nibble = fingers), the first point at 0x8150 (x, y, 16-bit
  * little-endian, in panel px), the status written back to 0 to ask for the
@@ -330,8 +337,8 @@ static bool gt911_read(uint16_t *x, uint16_t *y) {
             uint8_t pr[2] = { 0x81, 0x50 }, d[6] = { 0 };
             if (i2c_master_transmit_receive(s_gt, pr, 2, d, 6, 20) == ESP_OK) {
                 int rx = d[0] | d[1] << 8, ry = d[2] | d[3] << 8;
-                if (rx > P4_PANEL_W - 1) rx = P4_PANEL_W - 1;
-                if (ry > P4_PANEL_H - 1) ry = P4_PANEL_H - 1;
+                if (rx > GT_LIMIT_W - 1) rx = GT_LIMIT_W - 1;
+                if (ry > GT_LIMIT_H - 1) ry = GT_LIMIT_H - 1;
                 lx = (uint16_t)rx; ly = (uint16_t)ry;
                 if (!down) s_cst_gaps = 0;
                 seen_us = s_seen_us = now; down = true;
@@ -398,7 +405,7 @@ static bool st712x_read(uint16_t *x, uint16_t *y) {
 #endif
 /* one read of the glass, whichever chip: true while a finger is down, in panel px */
 static bool panel_read(uint16_t *x, uint16_t *y) {
-#ifdef TOUCH_P4
+#ifdef TOUCH_GT911
     if (s_gt) return gt911_read(x, y);
 #endif
 #ifdef TOUCH_TAB5
@@ -418,7 +425,7 @@ bool touch_port_init(void) {
 #ifdef TOUCH_TAB5
     if (i2c_master_probe(board_i2c_bus(), I2C_ADDR_GT911_ALT, 50) != ESP_OK) return st712x_init();   /* no GT911 at 0x14: an ST712x panel */
 #endif
-#ifdef TOUCH_P4
+#ifdef TOUCH_GT911
     return gt911_init();
 #endif
     if (board_is_round() || board_is_square()) return cst9217_init();
@@ -592,7 +599,7 @@ static void cal_point(float rx, float ry, float *tx, float *ty) {               
                                                          the finger lands ~19 px right and ~20 px low; rms 10 / 7 px, a finger's scatter */
     rx = (rx - CAL_T5_X_OFF) / CAL_T5_X_GAIN;
     ry = (ry - CAL_T5_Y_OFF) / CAL_T5_Y_GAIN;
-#elif defined(TOUCH_P4)
+#elif defined(TOUCH_GT911) && !defined(TANK_4848)
     ry = (ry + CAL_P4_Y_OFF) / CAL_P4_Y_GAIN;
 #endif
     if (rx < 0) rx = 0;
@@ -615,7 +622,7 @@ static void map_touch(uint16_t px, uint16_t py, float *tx, float *ty) {
      * on the watch, ~20 at the top of the bowl, ~2 on the 1.8. */
 #if defined(TANK_WATCH) || defined(TANK_SQUARE)       /* the watch's portrait tank, the square's: the panel's px are the tank's */
     int rx = fx, ry = fy;
-#elif defined(TOUCH_P4)                                /* the home tank: the panel's px through the display port's turn */
+#elif defined(TOUCH_GT911)                                /* the home tank: the panel's px through the display port's turn */
     float p4x, p4y; display_port_panel_to_tank(px, py, &p4x, &p4y);
     int rx = (int)p4x, ry = (int)p4y;
 #else
@@ -786,7 +793,7 @@ void touch_port_poll(tank_t *t) {
     }
 #ifdef TOUCH_TAB5
     if (!s_gt && !s_st) return;
-#elif defined(TOUCH_P4)
+#elif defined(TOUCH_GT911)
     if (!s_gt) return;
 #else
     if (!s_tp && !s_cst && !s_ft) return;
